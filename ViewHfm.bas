@@ -1,4 +1,6 @@
 REM Author: Dmitry A. Borisov, ddaabb@mail.ru (CC BY 4.0)
+REM: Further development: Nikolay O. ILYIN, ni@peef.me
+
 Option Explicit
 Option Compatible
 Option ClassModule

@@ -1,5 +1,5 @@
 ﻿REM Initial Author: Dmitry A. Borisov, ddaabb@mail.ru (CC BY 4.0)
-REM Author for modifications: Nikolay O. ILYIN, ni@peerf.me
+REM Further development: Nikolay O. ILYIN, ni@peef.me
 Option VBASupport 1
 
 ' Constants for document processing
