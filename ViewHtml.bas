@@ -1,4 +1,6 @@
 ﻿REM Author: Dmitry A. Borisov, ddaabb@mail.ru (CC BY 4.0)
+REM: Further development: Nikolay O. ILYIN, ni@peef.me
+
 Option Explicit
 Option Compatible
 Option ClassModule
@@ -66,23 +68,21 @@ Function List(ByRef node)
     End If
 End Function
 
-Function InlineImage(ByRef lo)
-    Dim imageUrl As String : imageUrl = docView.ProcessImage(lo, docView.docURL)
-    ' Extract src from markdown format
-    Dim srcStart As Long : srcStart = InStr(imageUrl, "](")
-    Dim srcEnd As Long : srcEnd = InStr(srcStart, imageUrl, ")")
-    Dim src As String : src = Mid(imageUrl, srcStart + 2, srcEnd - srcStart - 2)
-    ' Remove ./ prefix if present
-    If Left(src, 2) = "./" Then src = Mid(src, 3)
-    ' Extract alt text from markdown format
-    Dim altStart As Long : altStart = InStr(imageUrl, "![")
-    Dim altEnd As Long : altEnd = InStr(altStart, imageUrl, "](")
-    Dim altText As String : altText = Mid(imageUrl, altStart + 2, altEnd - altStart - 2)
-    InlineImage = "<img alt=""" & altText & """ src=""" & src & """ />"
+Function InlineImage(ByRef node)
+    Dim altText As String : altText = IIf(node.Title = "", "image", node.Title)
+    Dim imageSrc As String
+    On Error Resume Next
+    imageSrc = node.Graphic.OriginURL
+    If imageSrc = "" Then imageSrc = node.GraphicURL
+    If imageSrc = "" Then imageSrc = node.URL
+    On Error GoTo 0
+    
+    If imageSrc = "" Then imageSrc = "./img/missing-image.png"
+    InlineImage = "<img alt=""" & altText & """ src=""" & imageSrc & """ />"
 End Function
 
-Function Image(ByRef lo)
-    Image = InlineImage(lo) & "<br />" & CHR$(10)
+Function Image(ByRef node)
+    Image = InlineImage(node) & "<br />" & CHR$(10)
 End Function
 
 Function Link(ByRef node)

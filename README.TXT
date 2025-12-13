@@ -1,4 +1,6 @@
-Author: Dmitry A. Borisov, ddaabb@mail.ru (CC BY 4.0)
+Authors: 
+Initial development: Dmitry A. Borisov, ddaabb@mail.ru (CC BY 4.0)
+Further development: Nikolay O. ILYIN, ni@peef.me
 
 Необходим пакет LibreOffice, версия 7.2.4.1 (х64) или выше
 

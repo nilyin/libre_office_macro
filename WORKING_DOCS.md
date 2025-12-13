@@ -298,6 +298,54 @@ The system maintains document element order through:
 3. Sequential iteration in PrintTree (`For Each child In node.children`)
 4. Concatenated string output preserving original document flow
 
+## Header Processing System
+
+### Overview
+The header processing system extracts content from both regular headers (`<style:header>`) and first page headers (`<style:header-first>`) in LibreOffice Writer documents. Headers are processed before the main document content and support both text and images.
+
+### Header Types Supported
+
+#### 1. Regular Headers (`HeaderText`)
+- **Source**: `currentPageStyle.HeaderText` property
+- **Usage**: Applied to all pages except the first page (when first page header exists)
+- **Content**: Text, images, and formatting elements
+
+#### 2. First Page Headers (`HeaderTextFirst`)
+- **Source**: `currentPageStyle.HeaderTextFirst` property  
+- **Usage**: Applied only to the first page of the document
+- **Content**: Typically contains logos, company headers, or special first-page content
+- **XML Example**: `<style:header-first>` with `xlink:href` image references
+
+### Header Processing Flow
+```
+ProcessHeader(doc, viewAdapter)
+├── Check HeaderTextFirst → ProcessHeaderText()
+├── Check HeaderText → ProcessHeaderText()
+└── Return combined header content
+```
+
+#### Key Functions:
+- **`ProcessHeader()`**: Main entry point, processes both header types
+- **`ProcessHeaderText()`**: Handles individual header content parsing
+- **`ProcessHeaderImage()`**: Formats images using appropriate view adapter
+
+### View Adapter Integration
+Headers now use format-specific image processing:
+- **HTML Export**: Uses `viewAdapter.Image()` → generates `<img>` tags
+- **Markdown Export**: Uses `viewAdapter.Image()` → generates markdown syntax
+- **Fallback**: Uses `ProcessImage()` for backward compatibility
+
+### Header Content Processing
+1. **Text Portions**: Direct string extraction from `textPortion.String`
+2. **Frame Images**: Processed via `TextPortionType = "Frame"`
+3. **Anchored Images**: Processed via paragraph content enumeration
+4. **URL Images**: Supports `xlink:href` references (e.g., `https://images.ecoos.dev/header-logo.png`)
+
+### Error Handling
+- **Type Safety**: Added error handling for `TextPortionType` access
+- **Missing Properties**: Graceful fallback when header properties don't exist
+- **View Adapter**: Optional parameter with markdown fallback
+
 ## Image Processing System
 
 ### Overview
@@ -356,10 +404,13 @@ End Function
 ### Integration Points
 
 #### 1. Header Image Processing
-- **Location**: First page header content
+- **Location**: Both regular and first page header content
 - **Function**: `ProcessHeaderImage()` in DocModel.bas
-- **Output**: Prepended to document with double line break
+- **Output**: Prepended to document with appropriate formatting
 - **Alt text**: Uses "logo" as default if image title is empty
+- **Format Support**: 
+  - **HTML**: `<img alt="logo" src="https://images.ecoos.dev/header-logo.png" /><br />`
+  - **Markdown**: `![logo](https://images.ecoos.dev/header-logo.png)`
 
 #### 2. Document Image Processing
 - **Paragraph-anchored images**: Processed via `Image()` function
