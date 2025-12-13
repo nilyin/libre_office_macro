@@ -80,7 +80,11 @@ Function PrintNodeParaLO(ByRef oPara, level As Long, Optional lineNum As Variant
     ' Process each text portion in the paragraph
     Do While enumPortion.hasMoreElements()
         textPortion = enumPortion.nextElement()
-        If textPortion.TextPortionType = "Text" Then
+        On Error Resume Next
+        Dim portionType As String : portionType = CStr(textPortion.TextPortionType)
+        On Error GoTo 0
+        
+        If portionType = "Text" Then
             ' Process text with formatting and hyperlinks
             If Not IsEmpty(textPortion.HyperLinkURL) And _
                 textPortion.HyperLinkURL <> "" Then
@@ -96,7 +100,7 @@ Function PrintNodeParaLO(ByRef oPara, level As Long, Optional lineNum As Variant
             Else
 			    s = s & textPortion.String  ' Plain text
 			End If
-        ElseIf textPortion.TextPortionType = "Frame" Then
+        ElseIf portionType = "Frame" Then
             ' Process inline frames (images, shapes, formulas)
             Dim framePortion, enumFrame
             enumFrame = textPortion.createContentEnumeration(textGraphObj$)
@@ -111,7 +115,7 @@ Function PrintNodeParaLO(ByRef oPara, level As Long, Optional lineNum As Variant
                     s = s & viewAdapter.Formula(framePortion.Component.Formula)  ' Math formulas
                 End If
             Loop
-        ElseIf textPortion.TextPortionType = "Bookmark" Then
+        ElseIf portionType = "Bookmark" Then
             s = s & viewAdapter.Anchor(textPortion)  ' Process bookmarks as anchors
         End If
     Loop

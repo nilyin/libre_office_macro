@@ -1,4 +1,5 @@
-﻿REM Author: Dmitry A. Borisov, ddaabb@mail.ru (CC BY 4.0)
+﻿REM Initial Author: Dmitry A. Borisov, ddaabb@mail.ru (CC BY 4.0)
+REM Author for modifications: Nikolay O. ILYIN, ni@peerf.me
 Option VBASupport 1
 
 ' Constants for document processing
@@ -184,7 +185,7 @@ Sub ExportToFile (ByRef text_ As String, Comp As Object, Optional suffix As Vari
 	Print #FileNo, text_
 End Sub
 
-Function ProcessHeader(ByRef Comp As Object) As String
+Function ProcessHeader(ByRef Comp As Object, Optional ByRef viewAdapter As Variant) As String
     Dim headerContent As String : headerContent = ""
     On Error Resume Next
     
@@ -196,50 +197,66 @@ Function ProcessHeader(ByRef Comp As Object) As String
     Dim pageStyles : pageStyles = Comp.getStyleFamilies().getByName("PageStyles")
     Dim currentPageStyle : currentPageStyle = pageStyles.getByName(pageStyleName)
     
-    ' Process header if it exists
+    ' Process first page header if it exists
     If currentPageStyle.HeaderIsOn Then
+        Dim headerTextFirst : headerTextFirst = currentPageStyle.HeaderTextFirst
+        If Not IsEmpty(headerTextFirst) Then
+            headerContent = headerContent & ProcessHeaderText(headerTextFirst, Comp.URL, viewAdapter)
+        End If
+        
+        ' Process regular header if it exists
         Dim headerText : headerText = currentPageStyle.HeaderText
         If Not IsEmpty(headerText) Then
-            Dim headerEnum : headerEnum = headerText.createEnumeration()
-            Do While headerEnum.hasMoreElements()
-                Dim headerElement : headerElement = headerEnum.nextElement()
-                If headerElement.supportsService("com.sun.star.text.Paragraph") Then
-                    ' Process text portions first to catch Frame type images
-                    Dim textEnum : textEnum = headerElement.createEnumeration()
-                    Do While textEnum.hasMoreElements()
-                        Dim textPortion : textPortion = textEnum.nextElement()
-                        If textPortion.TextPortionType = "Text" Then
-                            headerContent = headerContent & textPortion.String
-                        ElseIf textPortion.TextPortionType = "Frame" Then
-                            ' Process inline frames (images)
-                            Dim frameEnum : frameEnum = textPortion.createContentEnumeration("com.sun.star.text.TextGraphicObject")
-                            Do While frameEnum.hasMoreElements()
-                                Dim imageObj : imageObj = frameEnum.nextElement()
-                                If imageObj.supportsService("com.sun.star.text.TextGraphicObject") Then
-                                    headerContent = headerContent & ProcessHeaderImage(imageObj, Comp.URL)
-                                End If
-                            Loop
-                        End If
-                    Loop
-                    
-                    ' Also check for paragraph-anchored content
-                    Dim contentEnum : contentEnum = headerElement.createContentEnumeration("com.sun.star.text.TextContent")
-                    Do While contentEnum.hasMoreElements()
-                        Dim content : content = contentEnum.nextElement()
-                        If content.supportsService("com.sun.star.text.TextGraphicObject") Then
-                            headerContent = headerContent & ProcessHeaderImage(content, Comp.URL)
-                        End If
-                    Loop
-                    
-                    headerContent = headerContent & CHR$(10)
-                End If
-            Loop
-            If headerContent <> "" Then headerContent = headerContent & CHR$(10)
+            headerContent = headerContent & ProcessHeaderText(headerText, Comp.URL, viewAdapter)
         End If
     End If
     
     On Error GoTo 0
     ProcessHeader = headerContent
+End Function
+
+Function ProcessHeaderText(ByRef headerText, ByRef docURL As String, Optional ByRef viewAdapter As Variant) As String
+    Dim content As String : content = ""
+    On Error Resume Next
+    
+    Dim headerEnum : headerEnum = headerText.createEnumeration()
+    Do While headerEnum.hasMoreElements()
+        Dim headerElement : headerElement = headerEnum.nextElement()
+        If headerElement.supportsService("com.sun.star.text.Paragraph") Then
+            ' Process text portions first to catch Frame type images
+            Dim textEnum : textEnum = headerElement.createEnumeration()
+            Do While textEnum.hasMoreElements()
+                Dim textPortion : textPortion = textEnum.nextElement()
+                If textPortion.TextPortionType = "Text" Then
+                    content = content & textPortion.String
+                ElseIf textPortion.TextPortionType = "Frame" Then
+                    ' Process inline frames (images)
+                    Dim frameEnum : frameEnum = textPortion.createContentEnumeration("com.sun.star.text.TextGraphicObject")
+                    Do While frameEnum.hasMoreElements()
+                        Dim imageObj : imageObj = frameEnum.nextElement()
+                        If imageObj.supportsService("com.sun.star.text.TextGraphicObject") Then
+                            content = content & ProcessHeaderImage(imageObj, docURL, viewAdapter)
+                        End If
+                    Loop
+                End If
+            Loop
+            
+            ' Also check for paragraph-anchored content
+            Dim contentEnum : contentEnum = headerElement.createContentEnumeration("com.sun.star.text.TextContent")
+            Do While contentEnum.hasMoreElements()
+                Dim contentItem : contentItem = contentEnum.nextElement()
+                If contentItem.supportsService("com.sun.star.text.TextGraphicObject") Then
+                    content = content & ProcessHeaderImage(contentItem, docURL, viewAdapter)
+                End If
+            Loop
+            
+            content = content & CHR$(10)
+        End If
+    Loop
+    If content <> "" Then content = content & CHR$(10)
+    
+    On Error GoTo 0
+    ProcessHeaderText = content
 End Function
 
 Function CopyImageFile(ByRef sourceURL As String, ByRef targetDir As String, ByRef fileName As String) As Boolean
@@ -266,12 +283,25 @@ Function ProcessImage(ByRef imageObj, ByRef docURL As String) As String
     Dim altText As String : altText = IIf(imageObj.Title = "", "image", imageObj.Title)
     Dim imageName As String
     On Error Resume Next
+    
+    ' Try multiple ways to get the image URL/path
     imageName = imageObj.Graphic.OriginURL
     If imageName = "" Then imageName = imageObj.GraphicURL
+    If imageName = "" Then imageName = imageObj.URL
+    
+    ' Check for xlink:href attribute (common in LibreOffice XML)
+    If imageName = "" And Not IsEmpty(imageObj.Anchor) Then
+        Dim anchor : anchor = imageObj.Anchor
+        If Not IsEmpty(anchor.TextFrame) Then
+            Dim frame : frame = anchor.TextFrame
+            If Not IsEmpty(frame.GraphicURL) Then imageName = frame.GraphicURL
+        End If
+    End If
+    
     On Error GoTo 0
     
     If imageName <> "" Then
-        ' Check if it's a remote URL
+        ' Check if it's a remote URL (http or https)
         If Left(LCase(imageName), 4) = "http" Then
             ProcessImage = "![" & altText & "](" & imageName & ")"
         Else
@@ -291,9 +321,15 @@ Function ProcessImage(ByRef imageObj, ByRef docURL As String) As String
     End If
 End Function
 
-Function ProcessHeaderImage(ByRef imageObj, ByRef docURL As String) As String
-    Dim altText As String : altText = IIf(imageObj.Title = "", "logo", imageObj.Title)
-    ProcessHeaderImage = ProcessImage(imageObj, docURL) & CHR$(10) & CHR$(10)
+Function ProcessHeaderImage(ByRef imageObj, ByRef docURL As String, Optional ByRef viewAdapter As Variant) As String
+    If IsMissing(viewAdapter) Then
+        ' Default to markdown format
+        Dim altText As String : altText = IIf(imageObj.Title = "", "logo", imageObj.Title)
+        ProcessHeaderImage = ProcessImage(imageObj, docURL) & CHR$(10) & CHR$(10)
+    Else
+        ' Use the view adapter's image formatting
+        ProcessHeaderImage = viewAdapter.Image(imageObj) & CHR$(10)
+    End If
 End Function
 
 Function MakeModel(ByRef Comp As Object) As Node
@@ -331,7 +367,7 @@ Sub MakeDocHtmlView(Optional Comp As Variant)
         .Add(CODE_LINE_NUM, "CodeLineNum") ' Enumerate code lines 1, 2, 3 ... n
     End With
     ' Process header and prepend to content
-    Dim headerContent As String : headerContent = ProcessHeader(doc)
+    Dim headerContent As String : headerContent = ProcessHeader(doc, vHtml)
     Dim fullContent As String : fullContent = headerContent & dView.MakeView()
     ExportToFile fullContent, doc, ".html"
 End Sub
@@ -352,7 +388,7 @@ Sub MakeDocHfmView(Optional Comp As Variant)
         .Add(CODE_LINE_NUM, "CodeLineNum") ' Enumerate code lines 1, 2, 3 ... n
     End With
     ' Process header and prepend to content
-    Dim headerContent As String : headerContent = ProcessHeader(doc)
+    Dim headerContent As String : headerContent = ProcessHeader(doc, vHfm)
     Dim fullContent As String : fullContent = headerContent & dView.MakeView()
     ExportToFile fullContent, doc, "_hfm.md"
 End Sub

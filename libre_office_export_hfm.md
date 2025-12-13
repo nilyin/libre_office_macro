@@ -1,6 +1,8 @@
-![image](./img/missing-image.png)
+![image](https://images.ecoos.dev/header-logo.png)
 
-  ECOOS DOCUMENTS 2015-2025
+First page header
+
+
 
 **Экспорт статьи из LibreOffice Writer в Habr Flavored Markdown или HTML**
 
@@ -290,10 +292,10 @@ $$
 \text{2. Breckets: } \overbrace{ \underbrace{ x \left \lbrace \frac{\langle a _ { i \times 2 } ^ { 1...n } + b \rangle }{[ c + d ] } \right \rbrace y } _{ m }  } ^{ n }  \\ 
 \text{3. Root: } z = \sqrt [{ 3 - q } ] { x + 1 }  \text{, - [2]} \\ 
 \text{4. Integrals: } y = t + \int _{ 1 } ^{ n } x + \iint _{ i } y \text{, - {3}} \\ 
-\text{5. Sym & Sum: } y = \pi  \times r ^ 2 + \sum _{ i = 1 } ^{ \infty } f ( i ) \text{, - 4} \\ 
+\text{5. Sym \& Sum: } y = \pi  \times r ^ 2 + \sum _{ i = 1 } ^{ \infty } f ( i ) \text{, - 4} \\ 
 \text{6. Matrix: } M = \left ( 
 \begin{matrix} 
- x _ 1  ...  x _ n  y _ 1  ...  y _ n  z _ 1  ...  z _ n 
+ x _ 1  & ...  & x _ n  \\\\ y _ 1  & ...  & y _ n  \\\\ z _ 1  & ...  & z _ n 
 \end{matrix} 
 \right ) 
 \end{align}
@@ -313,5 +315,4 @@ $$
 **Подсказка**.
 1. После многократной вставки / удаления Оглавления при просмотре файла экспорта можно увидеть **многократное повторение заголовков**. Поэтому **Оглавление лучше вставлять в конце**, когда структура уже определена.
 2. Если же какой-либо заголовок в файле экспорта «задваивается», то чтобы исправить ситуацию можно в файле ODT выделить Заголовок, нажать комбинацию клавиш «Ctrl + X» (Вырезать), затем нажать комбинацию клавиш «Ctrl + Shift + V» (Вставить как) и выбрать пункт «Только текст».
-
 

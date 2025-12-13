@@ -67,12 +67,20 @@ Function List(ByRef node)
 End Function
 
 Function InlineImage(ByRef node)
-    InlineImage = "<img alt=""" & node.Title & """ src=""" & _
-        node.Graphic.OriginURL & """ />"
+    Dim altText As String : altText = IIf(node.Title = "", "image", node.Title)
+    Dim imageSrc As String
+    On Error Resume Next
+    imageSrc = node.Graphic.OriginURL
+    If imageSrc = "" Then imageSrc = node.GraphicURL
+    If imageSrc = "" Then imageSrc = node.URL
+    On Error GoTo 0
+    
+    If imageSrc = "" Then imageSrc = "./img/missing-image.png"
+    InlineImage = "<img alt=""" & altText & """ src=""" & imageSrc & """ />"
 End Function
 
 Function Image(ByRef node)
-    Image =  InlineImage(node) & "<br />" & CHR$(10)
+    Image = InlineImage(node) & "<br />" & CHR$(10)
 End Function
 
 Function Link(ByRef node)
