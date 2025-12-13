@@ -324,82 +324,7 @@ Private Function GenerateImageFolderName(ByRef docURL As String) As String
     On Error GoTo 0
 End Function
 
-Function ProcessHeaderImage(ByRef imageObj, ByRef docURL As String) As String
-    Dim altText As String : altText = IIf(imageObj.Title = "", "logo", imageObj.Title)
-    Dim imageName As String
-    On Error Resume Next
-    
-    ' Try multiple ways to get the image URL/path
-    imageName = imageObj.Graphic.OriginURL
-    If imageName = "" Then imageName = imageObj.GraphicURL
-    If imageName = "" Then imageName = imageObj.URL
-    
-    ' Check for xlink:href attribute (common in LibreOffice XML)
-    If imageName = "" And Not IsEmpty(imageObj.Anchor) Then
-        Dim anchor : anchor = imageObj.Anchor
-        If Not IsEmpty(anchor.TextFrame) Then
-            Dim frame : frame = anchor.TextFrame
-            If Not IsEmpty(frame.GraphicURL) Then imageName = frame.GraphicURL
-        End If
-    End If
-    
-    On Error GoTo 0
-    
-    If imageName <> "" Then
-        ' Check if it's a remote URL (http or https)
-        If Left(LCase(imageName), 4) = "http" Then
-            ProcessImage = "![" & altText & "](" & imageName & ")"
-        Else
-            ' Extract and copy embedded image
-            Dim fileName As String : fileName = Mid(imageName, InStrRev(imageName, "/") + 1)
-            fileName = LCase(fileName)
-            fileName = Replace(fileName, "(", "-")
-            fileName = Replace(fileName, ")", "")
-            fileName = Replace(fileName, " ", "-")
-            
-            Dim docDir As String : docDir = Left(ConvertFromURL(docURL), InStrRev(ConvertFromURL(docURL), "\"))
-            CopyImageFile imageName, docDir, fileName
-            ProcessImage = "![" & altText & "](./img/" & fileName & ")"
-        End If
-    End If
-    On Error GoTo 0
-    
-    If hasExternalLink Then
-        Exit Function
-    End If
-    
-    ' Check if it's a remote URL in the image source itself
-    If imageName <> "" And Left(LCase(imageName), 4) = "http" Then
-        ProcessHeaderImage = "![" & altText & "](" & imageName & ")" & "  " & CHR$(10) & "  " & CHR$(10)
-        Exit Function
-    End If
-    
-    ' For header images, use a simple naming scheme (only extract first header image)
-    Dim fileName As String : fileName = "header-logo.png"
-    Dim docDir As String : docDir = Left(ConvertFromURL(docURL), InStrRev(ConvertFromURL(docURL), GetPathSeparator()))
-    
-    ' Try to extract the header image
-    On Error Resume Next
-    Dim fso : fso = CreateObject("Scripting.FileSystemObject")
-    Dim imgFolderName As String : imgFolderName = GenerateImageFolderName(docURL)
-    Dim imgDir As String : imgDir = docDir & imgFolderName
-    Dim targetPath As String : targetPath = imgDir & GetPathSeparator() & fileName
-    
-    ' Create img directory if it doesn't exist
-    If Not fso.FolderExists(imgDir) Then fso.CreateFolder(imgDir)
-    
-    ' Try to extract using GraphicProvider
-    Dim graphic : graphic = imageObj.Graphic
-    If Not IsEmpty(graphic) Then
-        Dim graphicProvider : graphicProvider = CreateUnoService("com.sun.star.graphic.GraphicProvider")
-        Dim exportProps(1) As New com.sun.star.beans.PropertyValue
-        exportProps(0).Name = "URL"
-        exportProps(0).Value = ConvertToURL(targetPath)
-        exportProps(1).Name = "MimeType"
-        exportProps(1).Value = "image/png"
-        graphicProvider.storeGraphic(graphic, exportProps())
-    End If
-End Function
+
 
 Function ProcessHeaderImage(ByRef imageObj, ByRef docURL As String, Optional ByRef viewAdapter As Variant) As String
     If IsMissing(viewAdapter) Then
@@ -437,8 +362,8 @@ Sub MakeDocHtmlView(Optional Comp As Variant)
         If Not IsEmpty(Comp) Then doc = Comp
     End If
 
-    Dim dView As New DocView : dView = New DocView
-    Dim vHtml As New ViewHtml : vHtml = New ViewHtml
+    Dim dView As New DocView
+    Dim vHtml As New ViewHtml
     vHtml.docView = dView
     dView.docTree = MakeModel(doc)
     dView.viewAdapter = vHtml
@@ -461,8 +386,8 @@ Sub MakeDocHfmView(Optional Comp As Variant)
         If Not IsEmpty(Comp) Then doc = Comp
     End If
 
-    Dim dView As New DocView : dView = New DocView
-    Dim vHfm As New ViewHfm : vHfm = New ViewHfm
+    Dim dView As New DocView
+    Dim vHfm As New ViewHfm
     vHfm.docView = dView
     dView.docTree = MakeModel(doc)
     dView.viewAdapter = vHfm
