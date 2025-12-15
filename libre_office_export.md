@@ -224,6 +224,11 @@ Sub Example
 **Подсказка**.  
 Контекстное меню - Привязка - **Как символ**.  
 Пример **картинки** <img inline="true" src="https://raw.githubusercontent.com/bda-user/libre_office_macro/main/img/05.png" /> <u>внутри</u> текста (*Inline Image*)  
+картинка внутри текста не по ссылке:  
+  
+<img inline="true" src=".\img_libre_office_export\libr_offi_expo_01.png" />  
+  
+  
   
 
 # <a id="ch5--вставка-раздела"></a>5. Вставка раздела  

@@ -346,26 +346,126 @@ Private Function ExtractImageFile(ByRef imageObj, ByRef targetDir As String, ByR
         Exit Function
     End If
     
-    ' Try to get the graphic object and export it
+    ' Method 1: Try GraphicProvider with proper MIME type detection
     Dim graphic : graphic = imageObj.Graphic
     If Not IsEmpty(graphic) Then
+        ' Detect original image format
+        Dim mimeType As String : mimeType = "image/png"  ' Default fallback
+        Dim graphicType As String : graphicType = ""
+        
+        ' Try to get the original MIME type
+        On Error Resume Next
+        graphicType = graphic.MimeType
+        If graphicType <> "" Then
+            mimeType = graphicType
+        ElseIf imageObj.GraphicURL <> "" Then
+            ' Determine MIME type from file extension
+            Dim urlLower As String : urlLower = LCase(imageObj.GraphicURL)
+            If InStr(urlLower, ".jpg") > 0 Or InStr(urlLower, ".jpeg") > 0 Then
+                mimeType = "image/jpeg"
+            ElseIf InStr(urlLower, ".gif") > 0 Then
+                mimeType = "image/gif"
+            ElseIf InStr(urlLower, ".bmp") > 0 Then
+                mimeType = "image/bmp"
+            End If
+        End If
+        On Error GoTo 0
+        
         ' Create GraphicProvider service
         Dim graphicProvider : graphicProvider = CreateUnoService("com.sun.star.graphic.GraphicProvider")
         
-        ' Set up export properties
-        Dim exportProps(1) As New com.sun.star.beans.PropertyValue
-        exportProps(0).Name = "URL"
-        exportProps(0).Value = ConvertToURL(targetPath)
-        exportProps(1).Name = "MimeType"
-        exportProps(1).Value = "image/png"
+        If Not IsEmpty(graphicProvider) Then
+            ' Set up export properties to preserve original format
+            Dim exportProps(2) As New com.sun.star.beans.PropertyValue
+            exportProps(0).Name = "URL"
+            exportProps(0).Value = ConvertToURL(targetPath)
+            exportProps(1).Name = "MimeType"
+            exportProps(1).Value = mimeType
+            
+            ' Add quality setting for JPEG to prevent conversion
+            If mimeType = "image/jpeg" Then
+                exportProps(2).Name = "Quality"
+                exportProps(2).Value = 95  ' High quality JPEG
+            Else
+                exportProps(2).Name = "Compression"
+                exportProps(2).Value = 6   ' PNG compression
+            End If
+            
+            On Error Resume Next
+            ' Export the graphic
+            graphicProvider.storeGraphic(graphic, exportProps())
+            ExtractImageFile = (Err.Number = 0)
+            LogDebug "ExtractImageFile GraphicProvider result: " & ExtractImageFile & ", MimeType: " & mimeType & ", Error: " & Err.Description
+            On Error GoTo 0
+            
+            If ExtractImageFile Then Exit Function
+        End If
+    End If
+    
+    ' Method 2: Try alternative export using GraphicExportFilter with correct format
+    On Error Resume Next
+    Dim exportFilter : exportFilter = CreateUnoService("com.sun.star.drawing.GraphicExportFilter")
+    If Not IsEmpty(exportFilter) And Not IsEmpty(graphic) Then
+        Dim filterName As String
+        Dim mediaType As String
         
-        ' Export the graphic
-        graphicProvider.storeGraphic(graphic, exportProps())
+        ' Set correct filter based on detected MIME type
+        If mimeType = "image/jpeg" Then
+            filterName = "JPEG"
+            mediaType = "image/jpeg"
+        ElseIf mimeType = "image/gif" Then
+            filterName = "GIF"
+            mediaType = "image/gif"
+        Else
+            filterName = "PNG"
+            mediaType = "image/png"
+        End If
+        
+        Dim filterProps(2) As New com.sun.star.beans.PropertyValue
+        filterProps(0).Name = "URL"
+        filterProps(0).Value = ConvertToURL(targetPath)
+        filterProps(1).Name = "MediaType"
+        filterProps(1).Value = mediaType
+        filterProps(2).Name = "FilterName"
+        filterProps(2).Value = filterName
+        
+        exportFilter.setSourceDocument(imageObj)
+        exportFilter.filter(filterProps())
         ExtractImageFile = (Err.Number = 0)
-        LogDebug "ExtractImageFile result: " & ExtractImageFile & ", Error: " & Err.Description
-    Else
-        ExtractImageFile = False
-        LogDebug "ERROR: Empty graphic object"
+        LogDebug "ExtractImageFile GraphicExportFilter result: " & ExtractImageFile & ", Filter: " & filterName & ", Error: " & Err.Description
+        
+        If ExtractImageFile Then
+            On Error GoTo 0
+            Exit Function
+        End If
+    End If
+    On Error GoTo 0
+    
+    ' Method 3: Try direct bitmap export for embedded images
+    On Error Resume Next
+    If Not IsEmpty(graphic) Then
+        Dim bitmap : bitmap = graphic
+        If Not IsEmpty(bitmap) Then
+            ' Try to save as bitmap using different approach
+            Dim graphicProvider2 : graphicProvider2 = CreateUnoService("com.sun.star.graphic.GraphicProvider")
+            If Not IsEmpty(graphicProvider2) Then
+                Dim bitmapProps(2) As New com.sun.star.beans.PropertyValue
+                bitmapProps(0).Name = "URL"
+                bitmapProps(0).Value = ConvertToURL(targetPath)
+                bitmapProps(1).Name = "MimeType"
+                bitmapProps(1).Value = "image/png"
+                bitmapProps(2).Name = "Quality"
+                bitmapProps(2).Value = 100
+                
+                graphicProvider2.storeGraphic(bitmap, bitmapProps())
+                ExtractImageFile = (Err.Number = 0)
+                LogDebug "ExtractImageFile Bitmap method result: " & ExtractImageFile & ", Error: " & Err.Description
+            End If
+        End If
+    End If
+    
+    If Not ExtractImageFile Then
+        LogDebug "ERROR: All extraction methods failed for embedded image"
     End If
     On Error GoTo 0
 End Function
@@ -454,18 +554,33 @@ Public Function ProcessImage(ByRef imageObj, ByRef docURL As String) As String
     ' This is an embedded/local image - extract it
     imageCounter = imageCounter + 1
     
+    ' Detect image format for proper filename extension
+    Dim fileExt As String : fileExt = ".png"  ' Default
+    On Error Resume Next
+    Dim origMimeType As String : origMimeType = imageObj.Graphic.MimeType
+    If origMimeType = "image/jpeg" Then
+        fileExt = ".jpg"
+    ElseIf imageName <> "" Then
+        If InStr(LCase(imageName), ".jpg") > 0 Or InStr(LCase(imageName), ".jpeg") > 0 Then
+            fileExt = ".jpg"
+        ElseIf InStr(LCase(imageName), ".gif") > 0 Then
+            fileExt = ".gif"
+        End If
+    End If
+    On Error GoTo 0
+    
     ' Generate filename based on requirements
     Dim fileName As String
     If imageObj.Name <> "" And imageObj.Name <> "Graphic1" And imageObj.Name <> "Image1" Then
         ' Use existing name if available and not default
         fileName = imageObj.Name
-        ' Ensure proper extension
-        If Right(LCase(fileName), 4) <> ".png" And Right(LCase(fileName), 4) <> ".jpg" And Right(LCase(fileName), 5) <> ".jpeg" Then
-            fileName = fileName & ".png"
+        ' Ensure proper extension matches format
+        If Right(LCase(fileName), 4) <> ".png" And Right(LCase(fileName), 4) <> ".jpg" And Right(LCase(fileName), 5) <> ".jpeg" And Right(LCase(fileName), 4) <> ".gif" Then
+            fileName = fileName & fileExt
         End If
     Else
-        ' Generate name: prefix_XX.png
-        fileName = docPrefix & "_" & Format_Num(imageCounter) & ".png"
+        ' Generate name with correct extension
+        fileName = docPrefix & "_" & Format_Num(imageCounter) & fileExt
     End If
     
     Dim docDir As String : docDir = Left(ConvertFromURL(docURL), InStrRev(ConvertFromURL(docURL), GetPathSeparator()))
@@ -482,9 +597,61 @@ Public Function ProcessImage(ByRef imageObj, ByRef docURL As String) As String
     
     ' Generate dynamic folder name for markdown reference
     Dim imgFolderName As String : imgFolderName = GenerateImageFolderName(docURL)
-    ' Always return the markdown reference, even if extraction failed
-    ProcessImage = "![" & altText & "](" & imgFolderName & "/" & fileName & ")"
+    Dim pathSep As String : pathSep = GetPathSeparator()
+    ' Always return the markdown reference with relative path prefix
+    ProcessImage = "![" & altText & "](" & "." & pathSep & imgFolderName & pathSep & fileName & ")"
 End Function
+
+' Create directory safely with multiple fallback methods
+' @param dirPath: Directory path to create
+' @return: True if directory exists or was created successfully
+Private Function CreateDirectorySafe(ByRef dirPath As String) As Boolean
+    On Error Resume Next
+    
+    ' Method 1: Check if directory already exists
+    Dim fso : fso = CreateObject("Scripting.FileSystemObject")
+    If Not IsEmpty(fso) Then
+        If fso.FolderExists(dirPath) Then
+            CreateDirectorySafe = True
+            Exit Function
+        End If
+        
+        ' Try to create using FSO
+        fso.CreateFolder(dirPath)
+        CreateDirectorySafe = (Err.Number = 0)
+        If CreateDirectorySafe Then Exit Function
+    End If
+    
+    ' Method 2: Try LibreOffice SimpleFileAccess
+    Dim fileAccess : fileAccess = CreateUnoService("com.sun.star.ucb.SimpleFileAccess")
+    If Not IsEmpty(fileAccess) Then
+        Dim urlPath As String : urlPath = ConvertToURL(dirPath)
+        If Not fileAccess.exists(urlPath) Then
+            fileAccess.createFolder(urlPath)
+            CreateDirectorySafe = (Err.Number = 0)
+        Else
+            CreateDirectorySafe = True
+        End If
+    End If
+    
+    On Error GoTo 0
+End Function
+
+' Debug logging function
+' @param message: Message to log
+' @param logFile: Optional log file path
+Private Sub LogDebug(ByRef message As String, Optional ByRef logFile As String)
+    ' In production, you might want to disable this or redirect to a file
+    ' For now, we'll use a simple approach
+    On Error Resume Next
+    If logFile <> "" Then
+        Dim fileNum As Integer : fileNum = FreeFile
+        Open logFile For Append As #fileNum
+        Print #fileNum, Now() & " - " & message
+        Close #fileNum
+    End If
+    On Error GoTo 0
+End Sub
 
 ' Generate the complete formatted output from document tree
 ' @return: Complete formatted document content

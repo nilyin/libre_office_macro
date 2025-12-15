@@ -69,16 +69,16 @@ Function List(ByRef node)
 End Function
 
 Function InlineImage(ByRef node)
-    Dim altText As String : altText = IIf(node.Title = "", "image", node.Title)
-    Dim imageSrc As String
-    On Error Resume Next
-    imageSrc = node.Graphic.OriginURL
-    If imageSrc = "" Then imageSrc = node.GraphicURL
-    If imageSrc = "" Then imageSrc = node.URL
-    On Error GoTo 0
-    
-    If imageSrc = "" Then imageSrc = "./img/missing-image.png"
-    InlineImage = "<img alt=""" & altText & """ src=""" & imageSrc & """ />"
+    Dim imageUrl As String : imageUrl = docView.ProcessImage(node, docView.docURL)
+    ' Extract src from markdown format
+    Dim srcStart As Long : srcStart = InStr(imageUrl, "](")
+    Dim srcEnd As Long : srcEnd = InStr(srcStart, imageUrl, ")")
+    Dim src As String : src = Mid(imageUrl, srcStart + 2, srcEnd - srcStart - 2)
+    ' Extract alt text from markdown format
+    Dim altStart As Long : altStart = InStr(imageUrl, "![")
+    Dim altEnd As Long : altEnd = InStr(altStart, imageUrl, "](")
+    Dim altText As String : altText = Mid(imageUrl, altStart + 2, altEnd - altStart - 2)
+    InlineImage = "<img alt=""" & altText & """ src=""" & src & """ />"
 End Function
 
 Function Image(ByRef node)
@@ -145,7 +145,8 @@ Function ConvertMarkdownImages(ByRef txt As String) As String
         If altEnd > 0 And srcEnd > 0 Then
             Dim altText As String : altText = Mid(mdImage, altStart + 2, altEnd - altStart - 2)
             Dim src As String : src = Mid(mdImage, srcStart + 2, srcEnd - srcStart - 2)
-            If Left(src, 2) = "./" Then src = Mid(src, 3)
+            ' Keep the relative path prefix for HTML output
+            ' If Left(src, 2) = "./" Then src = Mid(src, 3)
             Dim htmlImg As String : htmlImg = "<img alt=""" & altText & """ src=""" & src & """ />"
             result = Left(result, mdStart - 1) & htmlImg & Mid(result, mdEnd + 1)
             pos = mdStart + Len(htmlImg)
