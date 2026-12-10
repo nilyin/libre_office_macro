@@ -1,124 +1,154 @@
 #!/usr/bin/env python3
+"""Package the LibreOffice Basic macros into the DocExport.oxt extension.
+
+The extension layout matches the format LibreOffice writes when a Basic
+library is deployed as an extension:
+
+    DocExport/
+        script.xlb
+        dialog.xlb
+        <Module>.xba
+    META-INF/
+        manifest.xml
+
+Each ``.bas`` source is embedded as the text content of a
+``script:module`` element, so XML-sensitive characters must be escaped.
 """
-Script to package LibreOffice macros into an .oxt extension file.
-"""
-import os
-import shutil
+
+from __future__ import annotations
+
+import argparse
 import tempfile
 import zipfile
-import re
+from pathlib import Path
+from xml.sax.saxutils import escape
 
 # --- Configuration ---
 OXT_FILENAME = "DocExport.oxt"
 LIBRARY_NAME = "DocExport"
-EXTENSION_IDENTIFIER = "com.github.bda-user.docexport.ext"
-EXTENSION_VERSION = "1.0.0"
-EXTENSION_DISPLAY_NAME = "Document Export Macros"
 
-# List of .bas files to include in the extension
+# Order is preserved in script.xlb.
 BAS_FILES = [
     "DocModel.bas",
     "DocView.bas",
     "ViewHfm.bas",
-    "ViewHtml.bas", # Assuming this should be included
+    "ViewHtml.bas",
     "Utils.bas",
     "mMath.bas",
-    "vLatex.bas"
+    "vLatex.bas",
 ]
 
-def create_oxt():
-    """Builds and packages the .oxt extension file."""
+PROJECT_ROOT = Path(__file__).resolve().parent
+
+
+def _write_text(path: Path, content: str, newline: str = "\n") -> None:
+    """Write text with explicit line endings, independent of the platform."""
+    with path.open("w", encoding="utf-8", newline=newline) as handle:
+        handle.write(content)
+
+
+def _module_xml(module_name: str, bas_content: str) -> str:
+    """Wrap Basic source in the XML form used by LibreOffice .xba files."""
+    bas_content = bas_content.lstrip("\ufeff")
+    escaped = escape(bas_content, {'"': "&quot;", "'": "&apos;"})
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE script:module PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "module.dtd">\n'
+        f'<script:module xmlns:script="http://openoffice.org/2000/script" '
+        f'script:name="{module_name}" script:language="StarBasic" '
+        f'script:moduleType="normal">{escaped}</script:module>\n'
+    )
+
+
+def _script_xlb(module_names: list[str]) -> str:
+    elements = "".join(
+        f' <library:element library:name="{module_name}"/>\n'
+        for module_name in module_names
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE library:library PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "library.dtd">\n'
+        f'<library:library xmlns:library="http://openoffice.org/2000/library" '
+        f'library:name="{LIBRARY_NAME}" library:readonly="false" '
+        f'library:passwordprotected="false">\n'
+        f"{elements}"
+        "</library:library>\n"
+    )
+
+
+def _dialog_xlb() -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE library:library PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "library.dtd">\n'
+        f'<library:library xmlns:library="http://openoffice.org/2000/library" '
+        f'library:name="{LIBRARY_NAME}" library:readonly="false" '
+        f'library:passwordprotected="false"/>\n'
+    )
+
+
+def _manifest_xml() -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        "<manifest:manifest>\n"
+        f' <manifest:file-entry manifest:full-path="{LIBRARY_NAME}/" '
+        'manifest:media-type="application/vnd.sun.star.basic-library"/>\n'
+        "</manifest:manifest>\n"
+    )
+
+
+def create_oxt(output_path: Path | None = None) -> Path:
+    """Build DocExport.oxt from the .bas sources in the project root."""
+    missing = [name for name in BAS_FILES if not (PROJECT_ROOT / name).is_file()]
+    if missing:
+        raise SystemExit(
+            "Error: required source file(s) not found: " + ", ".join(missing)
+        )
+
+    output_path = Path(output_path) if output_path else PROJECT_ROOT / OXT_FILENAME
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temp_dir:
-        print(f"Using temporary directory: {temp_dir}")
+        temp = Path(temp_dir)
+        library_dir = temp / LIBRARY_NAME
+        meta_inf_dir = temp / "META-INF"
+        library_dir.mkdir(parents=True)
+        meta_inf_dir.mkdir(parents=True)
 
-        # 1. Create directory structure
-        basic_lib_path = os.path.join(temp_dir, "Basic", LIBRARY_NAME)
-        meta_inf_path = os.path.join(temp_dir, "META-INF")
-        os.makedirs(basic_lib_path)
-        os.makedirs(meta_inf_path)
-
-        # 2. Generate description.xml
-        description_xml_content = f"""<?xml version="1.0" encoding="UTF-8"?>
-<description xmlns="http://openoffice.org/extensions/description/2006"
-    xmlns:d="http://openoffice.org/extensions/description/2006"
-    xmlns:xlink="http://www.w3.org/1999/xlink">
-    <identifier value="{EXTENSION_IDENTIFIER}" />
-    <version value="{EXTENSION_VERSION}" />
-    <display-name><name lang="en">{EXTENSION_DISPLAY_NAME}</name></display-name>
-</description>
-""".replace('\n', '\r\n')
-        with open(os.path.join(temp_dir, "description.xml"), "w", encoding="utf-8") as f:
-            f.write(description_xml_content)
-
-        # 3. Prepare manifest entries and create macro XML files
-        manifest_file_entries = ""
-        script_xlb_modules = ""
-
+        module_names = []
         for bas_file in BAS_FILES:
-            module_name = os.path.splitext(bas_file)[0]
-            script_xlb_modules += f' <library:module library:name="{module_name}"/>\n'
+            module_name = Path(bas_file).stem
+            module_names.append(module_name)
+            source = (PROJECT_ROOT / bas_file).read_text(encoding="utf-8")
+            _write_text(library_dir / f"{module_name}.xba", _module_xml(module_name, source))
+            print(f"Packaged {bas_file} into {LIBRARY_NAME}/{module_name}.xba")
 
-            if os.path.exists(bas_file):
-                with open(bas_file, 'r', encoding='utf-8') as f:
-                    bas_content = f.read()
-            else:
-                print(f"Error: Required source file '{bas_file}' not found. Aborting.")
-                return
+        _write_text(library_dir / "script.xlb", _script_xlb(module_names))
+        _write_text(library_dir / "dialog.xlb", _dialog_xlb())
+        _write_text(meta_inf_dir / "manifest.xml", _manifest_xml())
 
-            xml_content = f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE script:module PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "module.dtd">
-<script:module xmlns:script="http://openoffice.org/2000/script" script:name="{module_name}" script:language="StarBasic">
-{bas_content}</script:module>
-""".replace('\n', '\r\n')
-            # The path for the individual module xml
-            module_xml_path = os.path.join(basic_lib_path, f"{module_name}.xml")
-            with open(module_xml_path, "w", encoding="utf-8") as f:
-                f.write(xml_content)
-            print(f"Packaged {bas_file} into Basic/{LIBRARY_NAME}/{module_name}.xml")
+        if output_path.exists():
+            output_path.unlink()
 
-        # 4. Generate META-INF/manifest.xml using the collected entries
-        manifest_xml_content = f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE manifest:manifest PUBLIC "-//OpenOffice.org//DTD Manifest 1.0//EN" "Manifest.dtd">
-<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">
-  <manifest:file-entry manifest:media-type="application/vnd.sun.xml.uno-description;type=OpenOffice-Extension"
-                       manifest:full-path="description.xml"/>
-  <manifest:file-entry manifest:media-type="application/vnd.sun.xml.script;type=StarBasic" manifest:full-path="Basic/{LIBRARY_NAME}/script.xlb"/>
-  <manifest:file-entry manifest:media-type="application/vnd.sun.xml.script;type=StarBasic" manifest:full-path="Basic/{LIBRARY_NAME}/dialog.xlb"/>
-</manifest:manifest>
-""".replace('\n', '\r\n')
-        with open(os.path.join(meta_inf_path, "manifest.xml"), "w", encoding="utf-8") as f:
-            f.write(manifest_xml_content)
+        with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as archive:
+            for path in sorted(temp.rglob("*")):
+                if path.is_file():
+                    archive.write(path, path.relative_to(temp).as_posix())
 
-        # 5. Create library files (script.xlb and dialog.xlb)
-        script_xlb_content = f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE library:library PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "library.dtd">
-<library:library xmlns:library="http://openoffice.org/2000/library" library:name="{LIBRARY_NAME}" library:readonly="false" library:passwordprotected="false">
-{script_xlb_modules}
-</library:library>
-""".replace('\n', '\r\n')
-        with open(os.path.join(basic_lib_path, "script.xlb"), "w", encoding="utf-8") as f:
-            f.write(script_xlb_content)
+    print(f"\nSuccessfully created extension: {output_path}")
+    return output_path
 
-        dialog_xlb_content = f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE library:library PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "library.dtd">
-<library:library xmlns:library="http://openoffice.org/2000/library" library:name="{LIBRARY_NAME}" library:readonly="false" library:passwordprotected="false"/>
-"""
-        dialog_xlb_content = dialog_xlb_content.replace('\n', '\r\n')
-        with open(os.path.join(basic_lib_path, "dialog.xlb"), "w", encoding="utf-8") as f:
-            f.write(dialog_xlb_content)
 
-        # 6. Create the OXT (ZIP) file
-        if os.path.exists(OXT_FILENAME):
-            os.remove(OXT_FILENAME)
-            
-        with zipfile.ZipFile(OXT_FILENAME, 'w', zipfile.ZIP_DEFLATED) as zipf:
-            for root, _, files in os.walk(temp_dir):
-                for file in files:
-                    file_path = os.path.join(root, file)
-                    arc_path = os.path.relpath(file_path, temp_dir)
-                    zipf.write(file_path, arc_path)
-        
-        print(f"\nSuccessfully created extension: {OXT_FILENAME}")
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=PROJECT_ROOT / OXT_FILENAME,
+        help=f"output path (default: {OXT_FILENAME} in the project root)",
+    )
+    args = parser.parse_args(argv)
+    create_oxt(args.output)
+    return 0
+
 
 if __name__ == "__main__":
-    create_oxt()
+    raise SystemExit(main())

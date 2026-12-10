@@ -253,6 +253,70 @@ Private Function Format_Num(ByVal num As Long) As String
     End If
 End Function
 
+' Return a canonical image extension (including the leading dot) for a
+' file name. Returns an empty string when the extension is not recognised.
+' @param fileName: Image file name or URL
+' @return: Canonical extension such as ".png" or ".svg"
+Private Function GetKnownImageExtension(ByRef fileName As String) As String
+    Dim lowerName As String : lowerName = LCase(fileName)
+    Dim extensions As Variant : extensions = Array(".jpeg", ".jpg", ".png", ".gif", ".bmp", ".svg", ".tiff", ".tif", ".webp")
+    Dim current As String
+    Dim i As Long
+    For i = 0 To UBound(extensions)
+        current = extensions(i)
+        If Len(lowerName) > Len(current) Then
+            If Right(lowerName, Len(current)) = current Then
+                If current = ".jpeg" Then
+                    GetKnownImageExtension = ".jpg"
+                ElseIf current = ".tiff" Then
+                    GetKnownImageExtension = ".tif"
+                Else
+                    GetKnownImageExtension = current
+                End If
+                Exit Function
+            End If
+        End If
+    Next i
+    GetKnownImageExtension = ""
+End Function
+
+' Return the canonical extension for a MIME type, or an empty string when
+' the MIME type is not a supported image format.
+' @param mimeType: MIME type reported by the graphic object
+' @return: Canonical extension including the leading dot, or ""
+Private Function GetImageExtensionFromMimeType(ByRef mimeType As String) As String
+    Select Case LCase(Trim(mimeType))
+        Case "image/svg+xml"
+            GetImageExtensionFromMimeType = ".svg"
+        Case "image/png"
+            GetImageExtensionFromMimeType = ".png"
+        Case "image/jpeg", "image/jpg", "image/pjpeg"
+            GetImageExtensionFromMimeType = ".jpg"
+        Case "image/gif"
+            GetImageExtensionFromMimeType = ".gif"
+        Case "image/bmp", "image/x-ms-bmp"
+            GetImageExtensionFromMimeType = ".bmp"
+        Case "image/tiff"
+            GetImageExtensionFromMimeType = ".tif"
+        Case "image/webp"
+            GetImageExtensionFromMimeType = ".webp"
+        Case Else
+            GetImageExtensionFromMimeType = ""
+    End Select
+End Function
+
+' Return the image file extension that matches the supplied MIME type.
+' Falls back to the original file name and then to ".png".
+' @param mimeType: MIME type reported by the graphic object (may be empty)
+' @param imageName: Original image URL or name used as a fallback
+' @return: Canonical extension including the leading dot
+Private Function GetImageExtension(ByRef mimeType As String, ByRef imageName As String) As String
+    Dim ext As String : ext = GetImageExtensionFromMimeType(mimeType)
+    If ext = "" Then ext = GetKnownImageExtension(imageName)
+    If ext = "" Then ext = ".png"
+    GetImageExtension = ext
+End Function
+
 ' Generate document prefix from filename for image naming
 ' @param docURL: Document URL
 ' @return: Prefix string for image names
@@ -349,19 +413,37 @@ Private Function ExtractImageFile(ByRef imageObj, ByRef targetDir As String, ByR
     ' Method 1: Try GraphicProvider with proper MIME type detection
     Dim graphic : graphic = imageObj.Graphic
     If Not IsEmpty(graphic) Then
-        ' Detect original image format
-        Dim mimeType As String : mimeType = "image/png"  ' Default fallback
+        ' Start from the extension already chosen for the target file so
+        ' the exported bytes and the file name always agree.
+        Dim mimeType As String : mimeType = ""
+        Select Case GetKnownImageExtension(fileName)
+            Case ".svg" : mimeType = "image/svg+xml"
+            Case ".png" : mimeType = "image/png"
+            Case ".jpg" : mimeType = "image/jpeg"
+            Case ".gif" : mimeType = "image/gif"
+            Case ".bmp" : mimeType = "image/bmp"
+            Case ".tif" : mimeType = "image/tiff"
+            Case ".webp" : mimeType = "image/webp"
+        End Select
+        If mimeType = "" Then mimeType = "image/png"
+
         Dim graphicType As String : graphicType = ""
-        
-        ' Try to get the original MIME type
+        ' Prefer the MIME type reported by the graphic object
         On Error Resume Next
         graphicType = graphic.MimeType
         If graphicType <> "" Then
-            mimeType = graphicType
+            ' Only trust formats that map to a known extension. For an
+            ' unknown format request the MIME type implied by the target
+            ' file name so the exported bytes keep the promised type.
+            If GetImageExtensionFromMimeType(graphicType) <> "" Then
+                mimeType = graphicType
+            End If
         ElseIf imageObj.GraphicURL <> "" Then
             ' Determine MIME type from file extension
             Dim urlLower As String : urlLower = LCase(imageObj.GraphicURL)
-            If InStr(urlLower, ".jpg") > 0 Or InStr(urlLower, ".jpeg") > 0 Then
+            If InStr(urlLower, ".svg") > 0 Then
+                mimeType = "image/svg+xml"
+            ElseIf InStr(urlLower, ".jpg") > 0 Or InStr(urlLower, ".jpeg") > 0 Then
                 mimeType = "image/jpeg"
             ElseIf InStr(urlLower, ".gif") > 0 Then
                 mimeType = "image/gif"
@@ -416,6 +498,9 @@ Private Function ExtractImageFile(ByRef imageObj, ByRef targetDir As String, ByR
         ElseIf mimeType = "image/gif" Then
             filterName = "GIF"
             mediaType = "image/gif"
+        ElseIf mimeType = "image/svg+xml" Then
+            filterName = "SVG"
+            mediaType = "image/svg+xml"
         Else
             filterName = "PNG"
             mediaType = "image/png"
@@ -453,7 +538,8 @@ Private Function ExtractImageFile(ByRef imageObj, ByRef targetDir As String, ByR
                 bitmapProps(0).Name = "URL"
                 bitmapProps(0).Value = ConvertToURL(targetPath)
                 bitmapProps(1).Name = "MimeType"
-                bitmapProps(1).Value = "image/png"
+                ' Keep the exported bytes consistent with the file extension
+                bitmapProps(1).Value = mimeType
                 bitmapProps(2).Name = "Quality"
                 bitmapProps(2).Value = 100
                 
@@ -555,28 +641,24 @@ Public Function ProcessImage(ByRef imageObj, ByRef docURL As String) As String
     imageCounter = imageCounter + 1
     
     ' Detect image format for proper filename extension
-    Dim fileExt As String : fileExt = ".png"  ' Default
+    Dim origMimeType As String : origMimeType = ""
     On Error Resume Next
-    Dim origMimeType As String : origMimeType = imageObj.Graphic.MimeType
-    If origMimeType = "image/jpeg" Then
-        fileExt = ".jpg"
-    ElseIf imageName <> "" Then
-        If InStr(LCase(imageName), ".jpg") > 0 Or InStr(LCase(imageName), ".jpeg") > 0 Then
-            fileExt = ".jpg"
-        ElseIf InStr(LCase(imageName), ".gif") > 0 Then
-            fileExt = ".gif"
-        End If
-    End If
+    origMimeType = imageObj.Graphic.MimeType
     On Error GoTo 0
+    Dim fileExt As String : fileExt = GetImageExtension(origMimeType, imageName)
     
     ' Generate filename based on requirements
     Dim fileName As String
     If imageObj.Name <> "" And imageObj.Name <> "Graphic1" And imageObj.Name <> "Image1" Then
         ' Use existing name if available and not default
         fileName = imageObj.Name
-        ' Ensure proper extension matches format
-        If Right(LCase(fileName), 4) <> ".png" And Right(LCase(fileName), 4) <> ".jpg" And Right(LCase(fileName), 5) <> ".jpeg" And Right(LCase(fileName), 4) <> ".gif" Then
+        ' Replace an existing image extension when it does not match the
+        ' actual graphic format, otherwise append the detected extension
+        Dim nameExt As String : nameExt = GetKnownImageExtension(fileName)
+        If nameExt = "" Then
             fileName = fileName & fileExt
+        ElseIf nameExt <> fileExt Then
+            fileName = Left(fileName, Len(fileName) - Len(nameExt)) & fileExt
         End If
     Else
         ' Generate name with correct extension

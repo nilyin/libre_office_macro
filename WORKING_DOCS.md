@@ -14,9 +14,39 @@ A Python script, `create_oxt.py`, is provided to automate this process.
 
 **To run the script:**
 ```bash
-python create_oxt.py
+python3 create_oxt.py
+# Optional: write the package somewhere else
+python3 create_oxt.py --output /tmp/DocExport.oxt
 ```
-This command reads all the necessary `.bas` files, generates the required XML metadata (`description.xml`, `manifest.xml`, etc.), and packages everything into a single `DocExport.oxt` file in the project's root directory.
+This command reads the `.bas` modules listed in `create_oxt.py`, converts them to LibreOffice `.xba` XML modules, generates the library metadata (`script.xlb`, `dialog.xlb`, `META-INF/manifest.xml`), and packages everything into a single `DocExport.oxt` file in the project's root directory. The resulting layout is the one LibreOffice expects for an extension-hosted Basic library:
+
+```text
+DocExport.oxt
+├── META-INF/
+│   └── manifest.xml
+└── DocExport/
+    ├── script.xlb
+    ├── dialog.xlb
+    ├── DocModel.xba
+    ├── DocView.xba
+    ├── ViewHfm.xba
+    ├── ViewHtml.xba
+    ├── Utils.xba
+    ├── mMath.xba
+    └── vLatex.xba
+```
+
+Use `.xba` modules rather than `Basic/.../Module.xml` documents here; LibreOffice registers the library through the manifest entry for `DocExport/`. The unit tests in `tests/test_create_oxt.py` verify this layout and that every module is valid XML containing the matching `.bas` source.
+
+#### 1.1 Running the Tests
+```bash
+# Unit tests only (no LibreOffice required)
+python3 -m unittest discover -s tests -v
+
+# Unit tests + headless conversion regression test (requires LibreOffice)
+bash tests/run_tests.sh
+```
+The conversion regression test builds `DocExport.oxt`, installs it into a temporary LibreOffice profile (or the shared context when running as root), converts `tests/fixtures/svg_figures.fodt`, and checks that embedded SVG figures keep a `.svg` extension and that all generated Markdown references resolve.
 
 #### 2. Installing the Extension from Command Line
 Once the `DocExport.oxt` file is created, it can be installed into LibreOffice using the `unopkg` command-line tool. Using the `--shared` flag installs the extension for all users, making the macros globally accessible.
@@ -349,24 +379,29 @@ Headers now use format-specific image processing:
 ## Image Processing System
 
 ### Overview
-The image processing system handles both remote URLs and embedded images, automatically extracting and copying embedded images to the `./img/` folder for proper markdown rendering.
+The image processing system handles both remote URLs and embedded images. Embedded images are extracted to `img_{document_name}/` and referenced with a relative `./img_{document_name}/...` path. The output extension is derived from the graphic's actual MIME type, not from the graphic object's name, so SVG figures are written as `.svg` and raster figures keep their real format.
 
 ### Image Processing Logic
 
-#### 1. Image Type Detection
+#### 1. Image Type and Extension Detection
+`ProcessImage()` decides whether an image is remote (use the URL directly) or embedded (extract it). For embedded graphics, the extension is chosen in this order:
+
+1. `imageObj.Graphic.MimeType` (`image/svg+xml`, `image/png`, `image/jpeg`, `image/gif`, `image/bmp`, `image/tiff`, `image/webp`)
+2. The extension in `imageObj.Graphic.OriginURL` / `imageObj.GraphicURL`, when available
+3. `.png` as a last-resort fallback
+
+The helper functions are in `DocView.bas`:
+
 ```basic
-Function ProcessImage(ByRef imageObj, ByRef docURL As String) As String
-    ' Check if image is remote URL (http/https) or embedded
-    If Left(LCase(imageName), 4) = "http" Then
-        ' Use remote URL directly
-        ProcessImage = "![" & altText & "](" & imageName & ")"
-    Else
-        ' Process embedded image - extract and copy
-        ' Apply filename cleaning and copy to ./img/ folder
-        ProcessImage = "![" & altText & "](./img/" & fileName & ")"
-    End If
+Private Function GetImageExtension(ByRef mimeType As String, ByRef imageName As String) As String
+    Dim ext As String : ext = GetImageExtensionFromMimeType(mimeType)
+    If ext = "" Then ext = GetKnownImageExtension(imageName)
+    If ext = "" Then ext = ".png"
+    GetImageExtension = ext
 End Function
 ```
+
+`ExtractImageFile()` uses the same extension when requesting `GraphicProvider.storeGraphic()`, so exported bytes and the file name stay consistent. For example, LibreOffice reports embedded SVG figures as `image/svg+xml`, producing `Рисунок1.svg` rather than `Рисунок1.png`.
 
 #### 2. Image URL Sources
 The system attempts to extract image URLs from multiple LibreOffice properties:
@@ -374,32 +409,24 @@ The system attempts to extract image URLs from multiple LibreOffice properties:
 - `imageObj.GraphicURL` - Alternative property for image URL
 - Fallback handling for missing or inaccessible URLs
 
-#### 3. Filename Cleaning Rules
-Applied to all embedded images to ensure markdown compatibility:
-- **Lowercase conversion**: All filenames converted to lowercase
-- **Bracket removal**: `(` replaced with `-`, `)` removed entirely
-- **Space replacement**: Spaces replaced with `-` characters
-- **Path format**: Uses relative path `img_{document_name}/filename.png`
+#### 3. Filename and Extension Handling
+- **Existing name preserved**: Uses `imageObj.Name` when it is meaningful (`Graphic1`/`Image1` are treated as defaults)
+- **Extension corrected**: If the name already ends in an image extension, it is replaced when it does not match the detected format; otherwise the detected extension is appended
+- **Generated names**: Uses `docPrefix_NN.ext` when the graphic has no usable name
+- **Path format**: Uses the relative path `./img_{document_name}/filename.ext`
 
 **Example transformations**:
-- `Image(1).PNG` → `image-1.png`
-- `My Photo.jpg` → `my-photo.jpg`
-- `diagram (final).gif` → `diagram-final.gif`
+- name `Image2`, SVG content → `Image2.svg`
+- name `Image3.png`, JPEG content → `Image3.jpg`
+- name `Рисунок1`, SVG content → `Рисунок1.svg`
+- default name, PNG content → `US.E_01_90_01.png`
 
 #### 4. File Copying Process
-```basic
-Function CopyImageFile(ByRef sourceURL As String, ByRef targetDir As String, ByRef fileName As String) As Boolean
-    ' Convert LibreOffice URL to file system path
-    Dim sourcePath As String : sourcePath = ConvertFromURL(sourceURL)
-    
-    ' Create ./img/ directory if it doesn't exist
-    Dim imgDir As String : imgDir = targetDir & "img"
-    If Not fso.FolderExists(imgDir) Then fso.CreateFolder(imgDir)
-    
-    ' Copy file with overwrite enabled
-    fso.CopyFile sourcePath, targetPath, True
-End Function
-```
+`CopyImageFile()` determines the destination folder with `GenerateImageFolderName(docURL)`, creates it with `CreateDirectorySafe()`, and copies the source using the first available method:
+
+1. `Scripting.FileSystemObject` (Windows/Wine)
+2. `com.sun.star.ucb.SimpleFileAccess` (cross-platform)
+3. Direct extraction via `GraphicProvider` for embedded graphics (`ExtractImageFile()`)
 
 ### Integration Points
 
@@ -420,12 +447,12 @@ End Function
 #### 3. Image Reference Generation
 **Markdown format**:
 ```markdown
-![alt-text](./img/filename.png)
+![alt-text](./img_document/filename.png)
 ```
 
 **HTML format** (for inline images):
 ```html
-<img inline="true" src="./img/filename.png" />
+<img inline="true" src="./img_document/filename.png" />
 ```
 
 ### Directory Structure
@@ -436,15 +463,15 @@ document-folder/
 ├── document.html
 └── img_document/
     ├── header-logo.png
-    ├── document_01.png
+    ├── document_01.svg
     └── document_02.jpg
 ```
 
 ### Error Handling
-- **Missing images**: Fallback to `./img/missing-image.png`
+- **Missing images**: The conversion log reports the failure; the generated reference still uses the expected image path
 - **URL extraction failure**: Uses generic filename based on image type
 - **File copy errors**: Continues processing with reference to intended location
-- **Directory creation**: Automatically creates `./img/` folder if needed
+- **Directory creation**: Automatically creates the `img_{document_name}/` folder if needed
 
 ### Remote URL Handling
 - **HTTP/HTTPS URLs**: Used directly without modification
@@ -458,8 +485,8 @@ LibreOffice Image Object
 ├── Determine Type (Remote vs Embedded)
 ├── Remote URL → Use directly
 └── Embedded Image
-    ├── Clean filename
-    ├── Copy to ./img/ folder
+    ├── Detect extension from MIME type
+    ├── Extract/copy to img_{document_name}/ folder
     └── Generate relative path reference
 ```
 
@@ -508,12 +535,12 @@ Markdown and HTML references use the dynamic folder names:
 
 **Markdown format**:
 ```markdown
-![alt-text](img_document/filename.png)
+![alt-text](./img_document/filename.png)
 ```
 
 **HTML format**:
 ```html
-<img alt="alt-text" src="img_document/filename.png" />
+<img alt="alt-text" src="./img_document/filename.png" />
 ```
 
 ### Benefits of Dynamic Naming
